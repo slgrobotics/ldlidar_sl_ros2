@@ -26,7 +26,10 @@
 | `do_filtering` | boolean | `true` | Enables the SDK’s `NearFilter` processing. |
 | `do_triplets` | boolean | `false` | Combines beams in groups of three, reducing the beam count by about a factor of three. |
 
-The scan range bounds are hard-coded as `LIDAR_RANGE_MIN = 0.1` m and `LIDAR_RANGE_MAX = 12.0` m. Standard ROS node parameters such as `use_sim_time` are separate from these driver settings.
+Set `range_min` and `range_max` at node startup to change the published `LaserScan` bounds in meters.
+They default to 0.1 m and 12.0 m.
+The driver applies a 0.01 m filter margin inside each bound.
+Standard ROS node parameters such as `use_sim_time` are separate from these driver settings.
 
 ### Scan publication rate
 

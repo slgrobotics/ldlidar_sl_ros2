@@ -35,6 +35,8 @@ struct LaserScanSetting
   bool enable_angle_crop_func;
   double angle_crop_min;
   double angle_crop_max;
+  double range_min;
+  double range_max;
   int min_intensity;
   bool do_triplets;
 };

@@ -31,6 +31,8 @@ def generate_launch_description():
       parameters=[
         {'product_name': 'LDLiDAR_LD14P'},  # LDLiDAR_LD14P setting also works for LD-19P LIDAR
         {'laser_scan_topic_name': 'scan'},
+        {'range_min': 0.1},
+        {'range_max': 12.0},
         {'point_cloud_2d_topic_name': 'pointcloud2d'},
         {'frame_id': 'base_laser'},
         {'port_name': '/dev/ttyUSB0'},

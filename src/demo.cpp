@@ -32,8 +32,7 @@ uint64_t GetTimestamp(void);
 #define TIME_SHIFT_SEC 0
 #define TIME_SHIFT_NSEC 400000000
 
-#define LIDAR_RANGE_MIN 0.1
-#define LIDAR_RANGE_MAX 12.0
+constexpr double kRangeFilterMargin = 0.01;
 
 void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq, LaserScanSetting& setting,
   rclcpp::Node::SharedPtr& node, rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr& lidarpub);
@@ -74,6 +73,22 @@ int main(int argc, char **argv) {
   const double limit_scan_rate = node->declare_parameter<double>("limit_scan_rate", 6.0);
   if (!std::isfinite(limit_scan_rate) || limit_scan_rate < 0.0) {
     RCLCPP_ERROR(node->get_logger(), "limit_scan_rate must be finite and nonnegative");
+    rclcpp::shutdown();
+    return EXIT_FAILURE;
+  }
+
+  rcl_interfaces::msg::ParameterDescriptor range_descriptor;
+  range_descriptor.read_only = true;
+  setting.range_min = node->declare_parameter<double>("range_min", 0.1, range_descriptor);
+  setting.range_max = node->declare_parameter<double>("range_max", 12.0, range_descriptor);
+  if (!std::isfinite(setting.range_min) || !std::isfinite(setting.range_max) ||
+    setting.range_min < 0.0 || setting.range_max > std::numeric_limits<float>::max() ||
+    setting.range_min + kRangeFilterMargin >= setting.range_max - kRangeFilterMargin)
+  {
+    RCLCPP_ERROR(
+      node->get_logger(),
+      "range_min and range_max must be finite LaserScan bounds in meters, with "
+      "a nonnegative minimum and room for the 0.01 m filter margin at each end");
     rclcpp::shutdown();
     return EXIT_FAILURE;
   }
@@ -121,6 +136,7 @@ int main(int argc, char **argv) {
   RCLCPP_INFO(node->get_logger(), "<enable_angle_crop_func>: %s", (setting.enable_angle_crop_func?"true":"false"));
   RCLCPP_INFO(node->get_logger(), "<angle_crop_min>: %f", setting.angle_crop_min);
   RCLCPP_INFO(node->get_logger(), "<angle_crop_max>: %f", setting.angle_crop_max);
+  RCLCPP_INFO(node->get_logger(), "LaserScan range: %g to %g m", setting.range_min, setting.range_max);
   RCLCPP_INFO(node->get_logger(), "<min_intensity>: %d ", setting.min_intensity);
   RCLCPP_INFO(node->get_logger(), "<do_filtering>: %d ", do_filtering);
   RCLCPP_INFO(node->get_logger(), "<do_triplets>: %d ", setting.do_triplets);
@@ -231,7 +247,10 @@ int main(int argc, char **argv) {
                 float range = point.distance / 1000.f;  // distance unit transform to meters
                 int intensity = point.intensity;        // laser receive intensity 0...254
 
-                if((intensity > setting.min_intensity) && (range > LIDAR_RANGE_MIN + 0.01) && (range < LIDAR_RANGE_MAX - 0.01)) {
+                if ((intensity > setting.min_intensity) &&
+                  (range > setting.range_min + kRangeFilterMargin) &&
+                  (range < setting.range_max - kRangeFilterMargin))
+                {
                   // valid point - count and average:
                   p_distance += point.distance;
                   p_intensity += point.intensity;
@@ -329,8 +348,8 @@ void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq,
     output.header.frame_id = setting.frame_id;
     output.angle_min = angle_min;
     output.angle_max = angle_max;
-    output.range_min = LIDAR_RANGE_MIN;
-    output.range_max = LIDAR_RANGE_MAX;
+    output.range_min = setting.range_min;
+    output.range_max = setting.range_max;
     output.angle_increment = angle_increment;
     if (beam_size <= 1) {
       output.time_increment = 0;
@@ -350,7 +369,8 @@ void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq,
       if ((point.distance == 0)
 		      || (point.intensity < setting.min_intensity) // helps filtering out random noise
 		      //|| (point.intensity > 250)
-		      || (range < LIDAR_RANGE_MIN + 0.01) || (range > LIDAR_RANGE_MAX - 0.01)) {
+		      || (range < setting.range_min + kRangeFilterMargin)
+		      || (range > setting.range_max - kRangeFilterMargin)) {
         range = std::numeric_limits<float>::quiet_NaN(); 
         intensity = std::numeric_limits<float>::quiet_NaN();
       }
