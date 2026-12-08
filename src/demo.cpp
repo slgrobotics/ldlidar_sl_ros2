@@ -271,8 +271,8 @@ int main(int argc, char **argv) {
             beam_count = (beam_count / 3) * 3; // ensure it consists of triples for filtering
 
             RCLCPP_INFO(
-              node->get_logger(), "LIDAR: Average beam count: %d (min: %d, max: %d)",
-              beam_count, min_beam_count, max_beam_count);
+              node->get_logger(), "LIDAR: Average beam count: %d (min: %d, max: %d, n_samples: %d)",
+              beam_count, min_beam_count, max_beam_count, n_samples);
           }
         } else if (std::abs(n_points - beam_count) < beam_count_cutoff) {
           // Save acquisition timing before trimming, padding, or combining beams.
@@ -345,8 +345,8 @@ int main(int argc, char **argv) {
         } else {
           RCLCPP_WARN(
             node->get_logger(),
-            "LIDAR beam count: %d (expected %d with a difference of less than %d)",
-            n_points, beam_count, beam_count_cutoff);
+            "LIDAR beam count: %d (expected %d with a difference of less than %d, n_samples: %d)",
+            n_points, beam_count, beam_count_cutoff, n_samples);
         }
         break;
       }
