@@ -38,6 +38,15 @@ When enabled, triplet averaging reports `+Inf` only if all three samples report 
 A too-close return takes priority over other returns in the same triplet or scan bin.
 Standard ROS node parameters such as `use_sim_time` are separate from these driver settings.
 
+### LaserScan timing
+
+The scan header uses the estimated acquisition time of the first published range bin.
+The SDK estimates beam times from packet receipt on the node's ROS clock.
+The driver estimates the time between bins from the captured revolution, so missed or rate-limited publications do not stretch it.
+The scan period comes from the measured motor speed.
+Angles stay in increasing order for SLAM Toolbox.
+When the array reverses the order of acquisition, `time_increment` is negative so a consumer can still compute each bin's acquisition time.
+
 ### Scan publication rate
 
 Set the double parameter `limit_scan_rate` at startup to cap scan publication

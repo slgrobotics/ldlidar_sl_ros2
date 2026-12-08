@@ -26,16 +26,22 @@
 #include "ros2_api.h"
 #include "ldlidar_driver.h"
 
-uint64_t GetTimestamp(void);
-
 // Optional - For rviz2: time shift corrections
 #define TIME_SHIFT_SEC 0
 #define TIME_SHIFT_NSEC 400000000
 
 constexpr double kRangeFilterMargin = 0.01;
 
-void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq, LaserScanSetting& setting,
-  rclcpp::Node::SharedPtr& node, rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr& lidarpub);
+struct ScanAcquisition
+{
+  uint64_t first_beam_ns;
+  uint64_t last_beam_ns;
+};
+
+void ToLaserscanMessagePublish(
+  const ldlidar::Points2D &src, double lidar_spin_freq, const ScanAcquisition &acquisition,
+  const LaserScanSetting &setting, const rclcpp::Node::SharedPtr &node,
+  const rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr &lidarpub);
 
 void  ToSensorPointCloudMessagePublish(ldlidar::Points2D& src, LaserScanSetting& setting,
   rclcpp::Node::SharedPtr& node, rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr& lidarpub);
@@ -185,7 +191,10 @@ int main(int argc, char **argv) {
     exit(EXIT_FAILURE);
   }
 
-  lidar_drv->RegisterGetTimestampFunctional(std::bind(&GetTimestamp)); 
+  // Stamp received packets in the same clock domain as the ROS messages.
+  lidar_drv->RegisterGetTimestampFunctional([clock = node->get_clock()]() {
+    return static_cast<uint64_t>(std::max<int64_t>(0, clock->now().nanoseconds()));
+  });
 
   // make sure: .../ldlidar_driver/src/lipkg.cpp:224 - commented out exclusion of LD_14P_* in the if statement
   lidar_drv->EnableFilterAlgorithnmProcess(do_filtering);
@@ -266,6 +275,9 @@ int main(int argc, char **argv) {
               beam_count, min_beam_count, max_beam_count);
           }
         } else if (std::abs(n_points - beam_count) < beam_count_cutoff) {
+          // Save acquisition timing before trimming, padding, or combining beams.
+          const ScanAcquisition acquisition{
+            laser_scan_points_raw.front().stamp, laser_scan_points_raw.back().stamp};
           // ensure the size of points vector is constant between revolutions:
           laser_scan_points_raw.resize(beam_count, laser_scan_points_raw.back());
 
@@ -319,12 +331,14 @@ int main(int argc, char **argv) {
 
             //RCLCPP_INFO(node->get_logger(), "LIDAR beam count: %d  %d  %d", beam_count, static_cast<int>(laser_scan_points_raw.size()), static_cast<int>(laser_scan_points.size()));
 
-            ToLaserscanMessagePublish(laser_scan_points, lidar_scan_freq, setting, node, lidar_pub_laserscan);
+            ToLaserscanMessagePublish(
+              laser_scan_points, lidar_scan_freq, acquisition, setting, node, lidar_pub_laserscan);
             ToSensorPointCloudMessagePublish(laser_scan_points, setting, node, lidar_pub_pointcloud);
 
           } else {
  
-            ToLaserscanMessagePublish(laser_scan_points_raw, lidar_scan_freq, setting, node, lidar_pub_laserscan);
+            ToLaserscanMessagePublish(
+              laser_scan_points_raw, lidar_scan_freq, acquisition, setting, node, lidar_pub_laserscan);
             ToSensorPointCloudMessagePublish(laser_scan_points_raw, setting, node, lidar_pub_pointcloud);
  
           }
@@ -367,78 +381,68 @@ int main(int argc, char **argv) {
   return 0;
 }
 
-uint64_t GetTimestamp(void) {
-  std::chrono::time_point<std::chrono::system_clock, std::chrono::nanoseconds> tp = 
-    std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
-  auto tmp = std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch());
-  return ((uint64_t)tmp.count());
-}
-
-void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq, LaserScanSetting& setting,
-  rclcpp::Node::SharedPtr& node, rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr& lidarpub) {
-  float angle_min, angle_max, angle_increment;
-  double scan_time;
-  rclcpp::Time start_scan_time;
-  static rclcpp::Time end_scan_time;
-  static bool first_scan = true;
-
-  start_scan_time = node->now();
-  scan_time = (start_scan_time.seconds() - end_scan_time.seconds());
-
-  if (first_scan) {
-    first_scan = false;
-    end_scan_time = start_scan_time;
+void ToLaserscanMessagePublish(
+  const ldlidar::Points2D &src, double lidar_spin_freq, const ScanAcquisition &acquisition,
+  const LaserScanSetting &setting, const rclcpp::Node::SharedPtr &node,
+  const rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr &lidarpub) {
+  if (src.empty() || !std::isfinite(lidar_spin_freq) || lidar_spin_freq <= 0.0) {
     return;
   }
-  // Adjust the parameters according to the demand
-  angle_min = 0;
-  angle_max = (2 * M_PI);
-  int beam_size = static_cast<int>(src.size());
-  angle_increment = beam_size > 1 ? (angle_max - angle_min) / (beam_size - 1) : 0.0f;
-  // Calculate the number of scanning points
-  if (lidar_spin_freq > 0) {
-    sensor_msgs::msg::LaserScan output;
-    output.header.stamp = start_scan_time;
-    output.header.frame_id = setting.frame_id;
-    output.angle_min = angle_min;
-    output.angle_max = angle_max;
-    output.range_min = setting.range_min;
-    output.range_max = setting.range_max;
-    output.angle_increment = angle_increment;
-    if (beam_size <= 1) {
-      output.time_increment = 0;
-    } else {
-      output.time_increment = static_cast<float>(scan_time / (double)(beam_size - 1));
-    }
-    output.scan_time = scan_time;
-    // First fill all the data with Nan
-    output.ranges.assign(beam_size, std::numeric_limits<float>::quiet_NaN());
-    output.intensities.assign(beam_size, std::numeric_limits<float>::quiet_NaN());
-    for (const auto &point : src) {
-      const float range = ClassifyScanRange(point, setting);
-      if (std::isnan(range)) {
-        continue;
-      }
+  if (acquisition.first_beam_ns == 0 || acquisition.last_beam_ns < acquisition.first_beam_ns) {
+    RCLCPP_WARN_THROTTLE(
+      node->get_logger(), *node->get_clock(), 5000,
+      "Skipping LaserScan without valid acquisition timestamps");
+    return;
+  }
 
-      const float angle = ANGLE_TO_RADIAN(point.angle);
-      int index = beam_size > 1 ?
-        static_cast<int>(std::ceil((angle - angle_min) / angle_increment)) : 0;
-      if (index < 0 || index >= beam_size) {
-        continue;
-      }
-      if (setting.laser_scan_dir) {
-        index = beam_size - index - 1;
-      }
+  const int beam_size = static_cast<int>(src.size());
+  const float angle_min = 0.0f;
+  const float angle_max = beam_size > 1 ? 2 * M_PI : 0.0f;
+  const float angle_increment = beam_size > 1 ? angle_max / (beam_size - 1) : 0.0f;
+  const double acquisition_span =
+    (acquisition.last_beam_ns - acquisition.first_beam_ns) * 1e-9;
 
-      // Keep the closest hit and its intensity when samples share a bin.
-      if (std::isnan(output.ranges[index]) || range < output.ranges[index]) {
-        output.ranges[index] = range;
-        output.intensities[index] = point.intensity;
-      }
+  sensor_msgs::msg::LaserScan output;
+  // Keep increasing angles for consumers such as SLAM Toolbox. When the
+  // array is reversed, index zero was acquired last and time runs backward.
+  const uint64_t first_bin_ns = beam_size > 1 && setting.laser_scan_dir ?
+    acquisition.last_beam_ns : acquisition.first_beam_ns;
+  output.header.stamp = rclcpp::Time(first_bin_ns, node->get_clock()->get_clock_type());
+  output.header.frame_id = setting.frame_id;
+  output.angle_min = angle_min;
+  output.angle_max = angle_max;
+  output.range_min = setting.range_min;
+  output.range_max = setting.range_max;
+  output.angle_increment = angle_increment;
+  output.scan_time = 1.0 / lidar_spin_freq;
+  output.time_increment = beam_size > 1 ?
+    (setting.laser_scan_dir ? -acquisition_span : acquisition_span) / (beam_size - 1) : 0.0;
+  // First fill all the data with Nan
+  output.ranges.assign(beam_size, std::numeric_limits<float>::quiet_NaN());
+  output.intensities.assign(beam_size, std::numeric_limits<float>::quiet_NaN());
+  for (const auto &point : src) {
+    const float range = ClassifyScanRange(point, setting);
+    if (std::isnan(range)) {
+      continue;
     }
-    lidarpub->publish(output);
-    end_scan_time = start_scan_time;
-  } 
+
+    const float angle = ANGLE_TO_RADIAN(point.angle);
+    int index = beam_size > 1 ?
+      static_cast<int>(std::ceil((angle - angle_min) / angle_increment)) : 0;
+    if (index < 0 || index >= beam_size) {
+      continue;
+    }
+    if (setting.laser_scan_dir) {
+      index = beam_size - index - 1;
+    }
+
+    // Keep the closest hit and its intensity when samples share a bin.
+    if (std::isnan(output.ranges[index]) || range < output.ranges[index]) {
+      output.ranges[index] = range;
+      output.intensities[index] = point.intensity;
+    }
+  }
+  lidarpub->publish(output);
 }
 
 void  ToSensorPointCloudMessagePublish(ldlidar::Points2D& src, LaserScanSetting& setting,
