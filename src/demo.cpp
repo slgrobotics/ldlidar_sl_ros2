@@ -18,7 +18,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <thread>
 #include "ros2_api.h"
@@ -65,6 +67,8 @@ int main(int argc, char **argv) {
   // Added to measure average beam count (points per revolution) at start:
   int beam_count = 0;
   int beam_count_i = 0;
+  int min_beam_count = std::numeric_limits<int>::max();
+  int max_beam_count = 0;
 
   // Maximum polling/publication rate. Zero publishes every available revolution.
   const double limit_scan_rate = node->declare_parameter<double>("limit_scan_rate", 6.0);
@@ -193,6 +197,8 @@ int main(int argc, char **argv) {
           if(beam_count_i > 1) {
             // skip the first sample, it is messed up
             beam_count += n_points;
+            min_beam_count = std::min(min_beam_count, n_points);
+            max_beam_count = std::max(max_beam_count, n_points);
           }
           //RCLCPP_INFO(node->get_logger(), "LIDAR beam count: %d", n_points);
           if(beam_count_i == n_samples) {
@@ -200,7 +206,9 @@ int main(int argc, char **argv) {
 
             beam_count = (beam_count / 3) * 3; // ensure it consists of triples for filtering
 
-            RCLCPP_INFO(node->get_logger(), "LIDAR: Average beam count: %d", beam_count);
+            RCLCPP_INFO(
+              node->get_logger(), "LIDAR: Average beam count: %d (min: %d, max: %d)",
+              beam_count, min_beam_count, max_beam_count);
           }
         } else if(abs(n_points - beam_count) < 5) {
           // ensure the size of points vector is constant between revolutions:
