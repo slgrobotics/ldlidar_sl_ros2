@@ -58,6 +58,7 @@ struct PointData {
   float angle;         // Angle ranges from 0 to 359 degrees
   uint16_t distance;   // Distance is measured in millimeters
   uint8_t intensity;  // Intensity is 0 to 255
+  bool rejected_by_filter = false;
   //! System time when first range was measured in nanoseconds
   uint64_t stamp;
   // Cartesian coordinate representation

@@ -51,7 +51,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
   int dis_limit = 0;
 
   for (auto n : data) {
-    if (n.distance < 20000) {
+    if (n.distance > 0 && n.distance < 20000) {
       pending.push_back(n);
     } else {
       normal.push_back(n);
@@ -130,6 +130,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
       for (auto& point : n) {
         point.distance = 0;
         point.intensity = 0;
+        point.rejected_by_filter = true;
       }
       normal.insert(normal.end(), n.begin(), n.end());
       continue;
@@ -140,6 +141,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -147,6 +149,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -154,6 +157,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -161,6 +165,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -170,6 +175,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -180,6 +186,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -190,6 +197,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -199,6 +207,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -208,6 +217,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
         for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
         }
         normal.insert(normal.end(), n.begin(), n.end());
         continue;
@@ -231,6 +241,7 @@ Points2D Slbf::NearFilter(const Points2D &data) const {
       for (auto& point : n) {
           point.distance = 0;
           point.intensity = 0;
+          point.rejected_by_filter = true;
       }
       normal.insert(normal.end(), n.begin(), n.end());
     }

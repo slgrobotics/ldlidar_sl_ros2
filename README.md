@@ -15,6 +15,7 @@
 | `port_name` | string | `""` | Serial device path. An empty value causes startup to fail. See [this](https://github.com/slgrobotics/robots_bringup/blob/main/Docs/Sensors/PersistentUSB.md) |
 | `serial_baudrate` | integer | `0` | Serial baud rate. Seggy’s LD19 launch sets `230400`. |
 | `limit_scan_rate` | double | `6.0` | Set it to `0.0` to publish each available complete revolution at the sensor's rotation rate (~10 Hz). |
+| `beam_count_tolerance` | integer | `5` | Startup setting from `1` to `30`. The absolute difference from the startup beam count must be strictly less than this value. |
 | `laser_scan_topic_name` | string | `""` | Output topic for `sensor_msgs/msg/LaserScan`. |
 | `point_cloud_2d_topic_name` | string | `""` | Output topic for the 2D `sensor_msgs/msg/PointCloud`. |
 | `frame_id` | string | `"base_laser"` | Frame ID stamped on the output messages. |
@@ -23,12 +24,18 @@
 | `angle_crop_min` | double | `0.0` | Lower bound of the masked sector, in degrees. |
 | `angle_crop_max` | double | `0.0` | Upper bound of the masked sector, in degrees. |
 | `min_intensity` | integer | `0` | Filters out weak returns. |
-| `do_filtering` | boolean | `true` | Enables the SDK’s `NearFilter` processing. |
+| `do_filtering` | boolean | `false` | Enables the SDK’s `NearFilter` processing. |
 | `do_triplets` | boolean | `false` | Combines beams in groups of three, reducing the beam count by about a factor of three. |
 
 Set `range_min` and `range_max` at node startup to change the published `LaserScan` bounds in meters.
 They default to 0.1 m and 12.0 m.
 The driver applies a 0.01 m filter margin inside each bound.
+The driver treats a zero-distance sample from the sensor as a beam with no detected echo and publishes its range as `+Inf`.
+A nonzero return below `range_min` that passes the intensity and other filters is published as `-Inf`.
+The filter margin still applies to ranges inside the advertised bounds.
+Empty bins, cropped angles, and software-rejected samples remain `NaN`.
+When enabled, triplet averaging reports `+Inf` only if all three samples report no echo.
+A too-close return takes priority over other returns in the same triplet or scan bin.
 Standard ROS node parameters such as `use_sim_time` are separate from these driver settings.
 
 ### Scan publication rate
@@ -120,7 +127,7 @@ def generate_launch_description():
         {'angle_crop_min': 135.0},
         {'angle_crop_max': 225.0},
         {'min_intensity': 0},
-        {'do_filtering': True},
+        {'do_filtering': False},
         {'do_triplets': False}
       ]
   )

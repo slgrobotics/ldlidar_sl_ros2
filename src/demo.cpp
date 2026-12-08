@@ -40,6 +40,35 @@ void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq,
 void  ToSensorPointCloudMessagePublish(ldlidar::Points2D& src, LaserScanSetting& setting,
   rclcpp::Node::SharedPtr& node, rclcpp::Publisher<sensor_msgs::msg::PointCloud>::SharedPtr& lidarpub);
 
+static float ClassifyScanRange(const ldlidar::PointData &point, const LaserScanSetting &setting)
+{
+  const float invalid = std::numeric_limits<float>::quiet_NaN();
+  const float infinity = std::numeric_limits<float>::infinity();
+  if (point.rejected_by_filter ||
+    (setting.enable_angle_crop_func && point.angle >= setting.angle_crop_min &&
+    point.angle <= setting.angle_crop_max))
+  {
+    return invalid;
+  }
+  if (point.distance == 0) {
+    return infinity;
+  }
+  if (point.intensity < setting.min_intensity) {
+    return invalid;
+  }
+
+  const double range = point.distance / 1000.0;
+  if (range < setting.range_min) {
+    return -infinity;
+  }
+  if (range < setting.range_min + kRangeFilterMargin ||
+    range > setting.range_max - kRangeFilterMargin)
+  {
+    return invalid;
+  }
+  return static_cast<float>(range);
+}
+
 int main(int argc, char **argv) {
   rclcpp::init(argc, argv);
 
@@ -58,7 +87,7 @@ int main(int argc, char **argv) {
   setting.angle_crop_max = 0.0;
   setting.min_intensity = 0.0;
   int serial_baudrate = 0;
-  bool do_filtering = true;
+  bool do_filtering = false;
   setting.do_triplets = false;
   
   ldlidar::LDType lidartypename = ldlidar::LDType::NO_VER;
@@ -77,10 +106,19 @@ int main(int argc, char **argv) {
     return EXIT_FAILURE;
   }
 
-  rcl_interfaces::msg::ParameterDescriptor range_descriptor;
-  range_descriptor.read_only = true;
-  setting.range_min = node->declare_parameter<double>("range_min", 0.1, range_descriptor);
-  setting.range_max = node->declare_parameter<double>("range_max", 12.0, range_descriptor);
+  rcl_interfaces::msg::ParameterDescriptor startup_descriptor;
+  startup_descriptor.read_only = true;
+  const auto beam_count_tolerance = node->declare_parameter<int64_t>(
+    "beam_count_tolerance", 5, startup_descriptor);
+  if (beam_count_tolerance < 1 || beam_count_tolerance > 30) {
+    RCLCPP_ERROR(node->get_logger(), "beam_count_tolerance must be an integer from 1 to 30");
+    rclcpp::shutdown();
+    return EXIT_FAILURE;
+  }
+  const int beam_count_cutoff = static_cast<int>(beam_count_tolerance);
+
+  setting.range_min = node->declare_parameter<double>("range_min", 0.1, startup_descriptor);
+  setting.range_max = node->declare_parameter<double>("range_max", 12.0, startup_descriptor);
   if (!std::isfinite(setting.range_min) || !std::isfinite(setting.range_max) ||
     setting.range_min < 0.0 || setting.range_max > std::numeric_limits<float>::max() ||
     setting.range_min + kRangeFilterMargin >= setting.range_max - kRangeFilterMargin)
@@ -136,6 +174,7 @@ int main(int argc, char **argv) {
   RCLCPP_INFO(node->get_logger(), "<enable_angle_crop_func>: %s", (setting.enable_angle_crop_func?"true":"false"));
   RCLCPP_INFO(node->get_logger(), "<angle_crop_min>: %f", setting.angle_crop_min);
   RCLCPP_INFO(node->get_logger(), "<angle_crop_max>: %f", setting.angle_crop_max);
+  RCLCPP_INFO(node->get_logger(), "<beam_count_tolerance>: %d (exclusive cutoff)", beam_count_cutoff);
   RCLCPP_INFO(node->get_logger(), "LaserScan range: %g to %g m", setting.range_min, setting.range_max);
   RCLCPP_INFO(node->get_logger(), "<min_intensity>: %d ", setting.min_intensity);
   RCLCPP_INFO(node->get_logger(), "<do_filtering>: %d ", do_filtering);
@@ -226,7 +265,7 @@ int main(int argc, char **argv) {
               node->get_logger(), "LIDAR: Average beam count: %d (min: %d, max: %d)",
               beam_count, min_beam_count, max_beam_count);
           }
-        } else if(abs(n_points - beam_count) < 5) {
+        } else if (std::abs(n_points - beam_count) < beam_count_cutoff) {
           // ensure the size of points vector is constant between revolutions:
           laser_scan_points_raw.resize(beam_count, laser_scan_points_raw.back());
 
@@ -240,28 +279,40 @@ int main(int argc, char **argv) {
               int p_intensity = 0;
               int p_distance = 0;
               int p_count = 0;
+              int no_echo_count = 0;
+              int no_echo_intensity = 0;
 
-              for(int j=i-1; j < i+2 ;j++) {
-
-                auto point =  laser_scan_points_raw.at(j);
-                float range = point.distance / 1000.f;  // distance unit transform to meters
-                int intensity = point.intensity;        // laser receive intensity 0...254
-
-                if ((intensity > setting.min_intensity) &&
-                  (range > setting.range_min + kRangeFilterMargin) &&
-                  (range < setting.range_max - kRangeFilterMargin))
-                {
-                  // valid point - count and average:
+              const ldlidar::PointData *closest = nullptr;
+              for (int j = i - 1; j < i + 2; ++j) {
+                const auto &point = laser_scan_points_raw.at(j);
+                const float range = ClassifyScanRange(point, setting);
+                if (std::isfinite(range)) {
                   p_distance += point.distance;
                   p_intensity += point.intensity;
-                  p_count++;
+                  ++p_count;
+                } else if (range == std::numeric_limits<float>::infinity()) {
+                  ++no_echo_count;
+                  no_echo_intensity += point.intensity;
+                } else if (range == -std::numeric_limits<float>::infinity() &&
+                  (closest == nullptr || point.distance < closest->distance))
+                {
+                  closest = &point;
                 }
               }
 
-              p_count = p_count == 0 ? 1 : p_count; // avoid division by zero when all three points hit infinity
-
-              auto p = laser_scan_points_raw.at(i); // use mid-point as model
-              auto pd = ldlidar::PointData(p.angle, p_distance / p_count, p_intensity / p_count, p.stamp, p.x, p.y);
+              const auto &middle = laser_scan_points_raw.at(i);
+              auto pd = ldlidar::PointData(middle.angle, 0, 0, middle.stamp, middle.x, middle.y);
+              if (closest != nullptr) {
+                pd.distance = closest->distance;
+                pd.intensity = closest->intensity;
+              } else if (p_count > 0) {
+                pd.distance = p_distance / p_count;
+                pd.intensity = p_intensity / p_count;
+              } else if (no_echo_count == 3) {
+                pd.intensity = no_echo_intensity / no_echo_count;
+              } else {
+                pd.rejected_by_filter = true;
+              }
 
               laser_scan_points.push_back(pd);
             }
@@ -278,7 +329,10 @@ int main(int argc, char **argv) {
  
           }
         } else {
-          RCLCPP_WARN(node->get_logger(), "LIDAR beam count: %d (it should be around average %d)", n_points, beam_count);
+          RCLCPP_WARN(
+            node->get_logger(),
+            "LIDAR beam count: %d (expected %d with a difference of less than %d)",
+            n_points, beam_count, beam_count_cutoff);
         }
         break;
       }
@@ -340,7 +394,7 @@ void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq,
   angle_min = 0;
   angle_max = (2 * M_PI);
   int beam_size = static_cast<int>(src.size());
-  angle_increment = (angle_max - angle_min) / (float)(beam_size -1);
+  angle_increment = beam_size > 1 ? (angle_max - angle_min) / (beam_size - 1) : 0.0f;
   // Calculate the number of scanning points
   if (lidar_spin_freq > 0) {
     sensor_msgs::msg::LaserScan output;
@@ -360,60 +414,26 @@ void  ToLaserscanMessagePublish(ldlidar::Points2D& src,  double lidar_spin_freq,
     // First fill all the data with Nan
     output.ranges.assign(beam_size, std::numeric_limits<float>::quiet_NaN());
     output.intensities.assign(beam_size, std::numeric_limits<float>::quiet_NaN());
-    for (auto point : src) {
-      float range = point.distance / 1000.f;  // distance unit transform to meters
-      float intensity = point.intensity;      // laser receive intensity 
-      float dir_angle = point.angle;
-
-      // Filter out unreasonable readings. Assign NaN to beam's variables to tell ROS there's nothing there:
-      if ((point.distance == 0)
-		      || (point.intensity < setting.min_intensity) // helps filtering out random noise
-		      //|| (point.intensity > 250)
-		      || (range < setting.range_min + kRangeFilterMargin)
-		      || (range > setting.range_max - kRangeFilterMargin)) {
-        range = std::numeric_limits<float>::quiet_NaN(); 
-        intensity = std::numeric_limits<float>::quiet_NaN();
+    for (const auto &point : src) {
+      const float range = ClassifyScanRange(point, setting);
+      if (std::isnan(range)) {
+        continue;
       }
 
-      if (setting.enable_angle_crop_func) { // Angle crop setting, Mask data within the set angle range
-        if ((dir_angle >= setting.angle_crop_min) && (dir_angle <= setting.angle_crop_max)) {
-          range = std::numeric_limits<float>::quiet_NaN();
-          intensity = std::numeric_limits<float>::quiet_NaN();
-        }
+      const float angle = ANGLE_TO_RADIAN(point.angle);
+      int index = beam_size > 1 ?
+        static_cast<int>(std::ceil((angle - angle_min) / angle_increment)) : 0;
+      if (index < 0 || index >= beam_size) {
+        continue;
+      }
+      if (setting.laser_scan_dir) {
+        index = beam_size - index - 1;
       }
 
-      float angle = ANGLE_TO_RADIAN(dir_angle); // Lidar angle unit form degree transform to radian
-      int index = static_cast<int>(ceil((angle - angle_min) / angle_increment));
-      if (index < beam_size) {
-        if (index < 0) {
-          RCLCPP_ERROR(node->get_logger(), "error index: %d, beam_size: %d, angle: %f, output.angle_min: %f, output.angle_increment: %f", 
-            index, beam_size, angle, angle_min, angle_increment);
-        }
-
-        if (setting.laser_scan_dir) {
-          int index_anticlockwise = beam_size - index - 1;
-          // If the current content is Nan, it is assigned directly
-          if (std::isnan(output.ranges[index_anticlockwise])) {
-            output.ranges[index_anticlockwise] = range;
-          } else { // Otherwise, only when the distance is less than the current
-                    //   value, it can be re assigned
-            if (range < output.ranges[index_anticlockwise]) {
-                output.ranges[index_anticlockwise] = range;
-            }
-          }
-          output.intensities[index_anticlockwise] = intensity;
-        } else {
-          // If the current content is Nan, it is assigned directly
-          if (std::isnan(output.ranges[index])) {
-            output.ranges[index] = range;
-          } else { // Otherwise, only when the distance is less than the current
-                  //   value, it can be re assigned
-            if (range < output.ranges[index]) {
-              output.ranges[index] = range;
-            }
-          }
-          output.intensities[index] = intensity;
-        }
+      // Keep the closest hit and its intensity when samples share a bin.
+      if (std::isnan(output.ranges[index]) || range < output.ranges[index]) {
+        output.ranges[index] = range;
+        output.intensities[index] = point.intensity;
       }
     }
     lidarpub->publish(output);

@@ -89,11 +89,8 @@ Points2D SlTransform::Transform(const Points2D &data) {
       case LDType::LD_14:
       case LDType::LD_14P_2300HZ:
       case LDType::LD_14P_4000HZ:
-        if (n.distance == 0) {
-          tmp2.push_back(PointData(angle, n.distance, 0, n.stamp));
-        } else {
-          tmp2.push_back(PointData(angle, n.distance, n.intensity, n.stamp));
-        }
+        n.angle = angle;
+        tmp2.push_back(n);
         break;
       default:
         break;
